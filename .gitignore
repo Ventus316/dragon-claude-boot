@@ -4,3 +4,4 @@ qa/
 self-test-error.txt
 dist/
 claude-local.ico
+also-launch.json

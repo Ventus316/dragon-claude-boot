@@ -66,6 +66,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
 | `FillStart`／`TransitionEnd` | 開始放大到全螢幕／交接完成的時間 |
 | `ScreenFrames` | 各時間點假介面在影片中的位置（0～1，相對於影片畫面） |
 | `AppLaunch`、`ProcessPathContains`、`ProcessNames` | 怎麼開啟與找到 Claude 視窗 |
+| `AlsoLaunch` | 選用：開屏結束、交給 Claude 視窗後一併啟動的程式清單，每項有 `Path`、`Arguments`、`WorkingDirectory` |
+
+### 開屏結束後一起開別的程式（例如桌寵）
+
+在資料夾裡放一個 `also-launch.json`（不會進 git，寫了就取代 `launcher.json` 的 `AlsoLaunch`）：
+
+```json
+[
+  { "Path": "C:\\path\\to\\app.exe", "Arguments": "", "WorkingDirectory": "" }
+]
+```
+
+`Path` 可用環境變數或相對於這個資料夾的路徑；`WorkingDirectory` 留空就用程式所在資料夾。按 Esc 跳過也會啟動。結果記在 `logs\launcher.log`（`also-launched`／`also-launch-missing`／`also-launch-failed`）。
 
 ## 授權
 

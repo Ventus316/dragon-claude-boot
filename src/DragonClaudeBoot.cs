@@ -19,8 +19,8 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("Dragon Claude Boot")]
 [assembly: AssemblyProduct("Dragon Claude Boot")]
 [assembly: AssemblyDescription("Community startup animation launcher for the Claude desktop app (unofficial)")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
 
 namespace DragonClaudeBoot {
  public sealed class Config {
@@ -50,6 +50,13 @@ namespace DragonClaudeBoot {
   public int PlayerHeight { get; set; }
   public bool MatchClientToPlayer { get; set; }
   public List<ScreenFrame> ScreenFrames { get; set; }
+  // 選用：開屏結束、交給真視窗之後一併啟動的程式（例如桌寵）。沒寫就不啟動任何東西
+  public List<LaunchItem> AlsoLaunch { get; set; }
+ }
+ public sealed class LaunchItem {
+  public string Path { get; set; }
+  public string Arguments { get; set; }
+  public string WorkingDirectory { get; set; }
  }
  public sealed class ScreenFrame {
   public double Time { get; set; }
@@ -376,6 +383,22 @@ namespace DragonClaudeBoot {
    } else {
     Close();Log("closed-without-window");
    }
+   LaunchExtras();
+  }
+  // 開屏結束後才啟動，避免蓋在開屏動畫上；已經在跑的單一實例程式（例如桌寵）會自己把舊的叫出來
+  private void LaunchExtras() {
+   if(cfg.AlsoLaunch==null)return;
+   foreach(LaunchItem it in cfg.AlsoLaunch) {
+    if(it==null||String.IsNullOrWhiteSpace(it.Path))continue;
+    try {
+     string exe=Environment.ExpandEnvironmentVariables(it.Path);
+     if(!System.IO.Path.IsPathRooted(exe))exe=System.IO.Path.GetFullPath(System.IO.Path.Combine(root,exe));
+     if(!File.Exists(exe)) { Log("also-launch-missing "+exe);continue; }
+     ProcessStartInfo psi=new ProcessStartInfo(exe,it.Arguments??"") { UseShellExecute=false };
+     psi.WorkingDirectory=String.IsNullOrWhiteSpace(it.WorkingDirectory)?System.IO.Path.GetDirectoryName(exe):Environment.ExpandEnvironmentVariables(it.WorkingDirectory);
+     Process.Start(psi);Log("also-launched "+exe);
+    } catch(Exception e) { Log("also-launch-failed "+it.Path+": "+e.Message); }
+   }
   }
   private void Log(string s) {
    try {
@@ -389,6 +412,12 @@ namespace DragonClaudeBoot {
   public static Config ReadConfig(string root) {
    Config c=new JavaScriptSerializer().Deserialize<Config>(File.ReadAllText(Path.Combine(root,"launcher.json"),Encoding.UTF8));
    ValidateConfig(c);
+   // 個人用的「一併啟動」清單放在 also-launch.json（不進 git），寫了就蓋過 launcher.json 的 AlsoLaunch
+   string extra=Path.Combine(root,"also-launch.json");
+   if(File.Exists(extra)) {
+    try { c.AlsoLaunch=new JavaScriptSerializer().Deserialize<List<LaunchItem>>(File.ReadAllText(extra,Encoding.UTF8).TrimStart('﻿')); }
+    catch(Exception e) { throw new ArgumentException("also-launch.json 格式錯誤："+e.Message); }
+   }
    return c;
   }
   private static bool Finite(double n) { return !Double.IsNaN(n)&&!Double.IsInfinity(n); }
