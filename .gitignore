@@ -3,3 +3,4 @@ logs/
 qa/
 self-test-error.txt
 dist/
+claude-local.ico
