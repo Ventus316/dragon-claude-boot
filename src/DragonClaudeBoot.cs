@@ -148,6 +148,20 @@ namespace DragonClaudeBoot {
   [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr thumb);
   [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr thumb,ref ThumbProperties props);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h,int attr,out int val,int size);
+  [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IApplicationActivationManager {
+   [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,[MarshalAs(UnmanagedType.LPWStr)] string arguments,int options,out uint processId);
+  }
+  [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")] class ApplicationActivationManager {}
+  public static int Activate(string aumid,out uint pid) {
+   pid=0;object m=new ApplicationActivationManager();
+   try { return ((IApplicationActivationManager)m).ActivateApplication(aumid,null,0,out pid); }
+   finally { Marshal.ReleaseComObject(m); }
+  }
+  public static int CountProcesses(Config cfg) {
+   int n=0;foreach(string name in cfg.ProcessNames)foreach(Process p in Process.GetProcessesByName(name)) { n++;p.Dispose(); }
+   return n;
+  }
   public static Bounds ClientBounds(IntPtr h) {
    Bounds r;Point p=new Point();
    if(!GetClientRect(h,out r)||!ClientToScreen(h,ref p))return new Bounds();
@@ -205,7 +219,7 @@ namespace DragonClaudeBoot {
   private readonly Stopwatch wall=new Stopwatch();
   private IntPtr host,target,thumbnail,stableHandle,alignedHandle;
   private Bounds initialBounds;
-  private double stableSince,lastProbe=-1;
+  private double stableSince,lastProbe=-1,lastHoldLog=-100;
   private bool ready,opened,holding,closing,startedFade,thumbnailFailed;
   private double endedAt=-1;
   public BootWindow(Config c,string baseDir) {
@@ -230,10 +244,10 @@ namespace DragonClaudeBoot {
    Button skip=new Button { Content="跳過  Esc",HorizontalAlignment=HorizontalAlignment.Right,
     VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(16),Padding=new Thickness(11,5,11,5),
     Background=Brushes.White,Foreground=new SolidColorBrush(Color.FromRgb(118,97,135)),Opacity=.45 };
-   skip.Click+=delegate { HandOff(); };
+   skip.Click+=delegate { Log("skipped-by-user");HandOff(); };
    skip.MouseEnter+=delegate { skip.Opacity=1; };skip.MouseLeave+=delegate { skip.Opacity=.45; };
    grid.Children.Add(skip);Content=grid;
-   PreviewKeyDown+=delegate(object sender,KeyEventArgs e) { if(e.Key==Key.Escape) { e.Handled=true;HandOff(); } };
+   PreviewKeyDown+=delegate(object sender,KeyEventArgs e) { if(e.Key==Key.Escape) { e.Handled=true;Log("skipped-by-user");HandOff(); } };
    SourceInitialized+=delegate {
     host=new WindowInteropHelper(this).Handle;
     HwndSource.FromHwnd(host).AddHook(FixedBoundsHook);
@@ -276,11 +290,19 @@ namespace DragonClaudeBoot {
    Native.SetForegroundWindow(host);
   }
   private void LaunchApp() {
-   try {
-    // Shell launches the packaged desktop app; its CLI helper is never used as a UI executable.
-    Process.Start(new ProcessStartInfo("explorer.exe",cfg.AppLaunch) { UseShellExecute=true });
-    Log("app-launch-requested");
-   } catch(Exception e) { Log("app-launch-failed: "+e.Message);status.Text="無法自動開啟 "+(String.IsNullOrWhiteSpace(cfg.DisplayName)?"App":cfg.DisplayName)+"，按 Esc 退出";status.Visibility=Visibility.Visible; }
+   string aumid=cfg.AppLaunch.Substring("shell:AppsFolder\\".Length);
+   Log("app-activate-requested");
+   // Official packaged-app activation; it can block while the app starts, so keep it off the UI thread.
+   ThreadPool.QueueUserWorkItem(delegate {
+    int hr=-1;uint pid=0;string err=null;
+    try { hr=Native.Activate(aumid,out pid); } catch(Exception e) { err=e.Message; }
+    Dispatcher.BeginInvoke((Action)(()=> {
+     if(err==null&&hr>=0) { Log("app-activated pid="+pid);return; }
+     Log("app-activate-failed "+(err??("hr=0x"+hr.ToString("X8")))+"; fallback to explorer");
+     try { Process.Start(new ProcessStartInfo("explorer.exe",cfg.AppLaunch) { UseShellExecute=true });Log("app-launch-requested"); }
+     catch(Exception e) { Log("app-launch-failed: "+e.Message);status.Text="無法自動開啟 "+(String.IsNullOrWhiteSpace(cfg.DisplayName)?"App":cfg.DisplayName)+"，按 Esc 退出";status.Visibility=Visibility.Visible; }
+    }));
+   });
   }
   private void Probe() {
    double now=wall.Elapsed.TotalSeconds;
@@ -313,6 +335,7 @@ namespace DragonClaudeBoot {
    double t=media.Position.TotalSeconds;
    if(!ready&&!startedFade&&t>=cfg.HoldAt) {
     if(!holding) { media.Pause();media.Position=TimeSpan.FromSeconds(cfg.HoldAt);holding=true;Log("waiting-for-window"); }
+    double w=wall.Elapsed.TotalSeconds;if(w-lastHoldLog>=5) { lastHoldLog=w;IntPtr c=Native.FindApp(cfg);Log("still-waiting t="+w.ToString("0")+"s processes="+Native.CountProcesses(cfg)+" window="+(c!=IntPtr.Zero)+(c!=IntPtr.Zero?" responsive="+Native.Responsive(c):"")); }
     status.Text=(String.IsNullOrWhiteSpace(cfg.DisplayName)?"App":cfg.DisplayName)+" 正在啟動…  Esc 跳過";status.Visibility=Visibility.Visible;
     return;
    }
