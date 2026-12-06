@@ -1,0 +1,5 @@
+*.exe
+logs/
+qa/
+self-test-error.txt
+dist/
